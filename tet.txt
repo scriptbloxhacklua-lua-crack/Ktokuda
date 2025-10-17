@@ -1,0 +1,381 @@
+-- HnamTokuda Hub (LocalScript) - Final
+-- Paste into StarterPlayer > StarterPlayerScripts
+-- IMPORTANT: Replace OWNER_USERID with your Roblox user id
+
+local OWNER_USERID = 12345678  -- <-- đổi thành UserId của bạn
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- wait for character if needed
+local function getCharacter()
+    return LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+end
+
+-- ---------- UI ----------
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+local screen = Instance.new("ScreenGui")
+screen.Name = "HnamTokudaUI"
+screen.ResetOnSpawn = false
+screen.Parent = playerGui
+
+local win = Instance.new("Frame")
+win.Name = "Window"
+win.Size = UDim2.new(0, 360, 0, 220)
+win.Position = UDim2.new(0.5, -180, 0.45, -110)
+win.AnchorPoint = Vector2.new(0.5, 0.5)
+win.BackgroundColor3 = Color3.fromRGB(24,24,24)
+win.Active = true
+win.Draggable = true
+win.Parent = screen
+local winCorner = Instance.new("UICorner", win); winCorner.CornerRadius = UDim.new(0,12)
+local winStroke = Instance.new("UIStroke", win); winStroke.Color = Color3.fromRGB(200,20,20); winStroke.Thickness = 2
+win.BackgroundTransparency = 0.15
+
+local title = Instance.new("TextLabel", win)
+title.Size = UDim2.new(1, -24, 0, 36)
+title.Position = UDim2.new(0, 12, 0, 8)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.Michroma
+title.TextSize = 22
+title.Text = "Hnam Tokuda"
+title.TextColor3 = Color3.fromRGB(245,245,245)
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local subtitle = Instance.new("TextLabel", win)
+subtitle.Size = UDim2.new(1, -24, 0, 18)
+subtitle.Position = UDim2.new(0, 12, 0, 44)
+subtitle.BackgroundTransparency = 1
+subtitle.Font = Enum.Font.Code
+subtitle.TextSize = 14
+subtitle.Text = "Free Hub"
+subtitle.TextColor3 = Color3.fromRGB(200,200,240)
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local function makeButton(text, y)
+    local b = Instance.new("TextButton", win)
+    b.Size = UDim2.new(0.9, 0, 0, 38)
+    b.Position = UDim2.new(0.05, 0, 0, y)
+    b.BackgroundColor3 = Color3.fromRGB(36,36,36)
+    b.Font = Enum.Font.Code
+    b.TextSize = 16
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(230,230,230)
+    local c = Instance.new("UICorner", b); c.CornerRadius = UDim.new(0,8)
+    return b
+end
+
+local godBtn = makeButton("Godmode: OFF", 72)
+local noclipBtn = makeButton("Noclip: OFF", 116)
+local flyBtn = makeButton("Fly: OFF", 160)
+
+-- Up / Down small buttons
+local upBtn = Instance.new("TextButton", win)
+upBtn.Size = UDim2.new(0, 36, 0, 30)
+upBtn.Position = UDim2.new(1, -56, 0, 154)
+upBtn.BackgroundColor3 = Color3.fromRGB(60,60,60)
+upBtn.Font = Enum.Font.Michroma
+upBtn.Text = "🔼"
+upBtn.TextSize = 18
+upBtn.TextColor3 = Color3.fromRGB(255,255,255)
+Instance.new("UICorner", upBtn).CornerRadius = UDim.new(0,6)
+
+local downBtn = Instance.new("TextButton", win)
+downBtn.Size = UDim2.new(0, 36, 0, 30)
+downBtn.Position = UDim2.new(1, -108, 0, 154)
+downBtn.BackgroundColor3 = Color3.fromRGB(60,60,60)
+downBtn.Font = Enum.Font.Michroma
+downBtn.Text = "🔽"
+downBtn.TextSize = 18
+downBtn.TextColor3 = Color3.fromRGB(255,255,255)
+Instance.new("UICorner", downBtn).CornerRadius = UDim.new(0,6)
+
+-- hide/show key label
+local hint = Instance.new("TextLabel", win)
+hint.Size = UDim2.new(1, -24, 0, 18)
+hint.Position = UDim2.new(0, 12, 0, 188)
+hint.BackgroundTransparency = 1
+hint.Font = Enum.Font.Code
+hint.TextSize = 12
+hint.Text = "Script hỗ trợ game của bạn - Hnam Tokuda Hub"
+hint.TextColor3 = Color3.fromRGB(180,180,200)
+hint.TextXAlignment = Enum.TextXAlignment.Left
+
+-- sound
+local sound = Instance.new("Sound", win)
+sound.SoundId = "rbxassetid://9118823101" -- ting-ting
+sound.Volume = 5
+
+-- ---------- State ----------
+local isOwner = (LocalPlayer.UserId == OWNER_USERID)
+local god = false
+local noclip = false
+local fly = false
+
+-- Fly params
+local altitude = nil
+local altitudeStep = 3 -- mỗi lần nhấn up/down tăng giảm 3 studs
+local smoothLerp = 0.12 -- mượt
+local lastHeartbeat = 0
+
+-- Utility: find ground y under a point
+local function getGroundY(position)
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = {LocalPlayer.Character}
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    params.IgnoreWater = true
+    local r = Workspace:Raycast(position, Vector3.new(0, -200, 0), params)
+    if r and r.Position then
+        return r.Position.Y, r.Instance
+    end
+    return nil, nil
+end
+
+-- enable/disable noclip by toggling CanCollide on character parts
+local function applyNoclip(state)
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _,v in ipairs(char:GetDescendants()) do
+        if v:IsA("BasePart") then
+            -- exclude HumanoidRootPart ground collision handling is done separately
+            v.CanCollide = not state
+        end
+    end
+end
+
+-- enable/disable godmode
+local function enableGodmode()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root then return end
+
+    hum.MaxHealth = math.huge
+    hum.Health = hum.MaxHealth
+    -- set parts non-collidable so player can pass through natural objects
+    -- BUT we will ensure player stays above detected ground
+    applyNoclip(true) -- temporarily make character non-collide (pass-through)
+    -- set altitude baseline to current Y
+    altitude = root.Position.Y
+end
+
+local function disableGodmode()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if hum then
+        hum.MaxHealth = 100
+        if hum.Health > 100 then hum.Health = 100 end
+    end
+    -- restore collisions for character
+    applyNoclip(false)
+    altitude = nil
+end
+
+-- ---------- Fly behavior ----------
+local function startFly()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root then return end
+    -- set altitude to current Y if nil
+    if altitude == nil then altitude = root.Position.Y end
+    -- disable physics interference
+    hum.PlatformStand = true
+    -- ensure non-collide for passing through small obstacles when flying
+    applyNoclip(false) -- when flying we keep collisions so player can still stand on ground if altitude matches; but we want to allow pass-through natural objects — we will ignore collision by moving position directly
+end
+
+local function stopFly()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.PlatformStand = false end
+    -- keep noclip state as per noclip toggle
+    applyNoclip(noclip)
+end
+
+-- ---------- Movement loop ----------
+RunService.Heartbeat:Connect(function(dt)
+    lastHeartbeat = dt
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+
+    -- maintain god health
+    if god then
+        if hum.Health < hum.MaxHealth then
+            hum.Health = hum.MaxHealth
+        end
+        -- prevent physics from moving player undesirably
+        root.Velocity = Vector3.zero
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    -- Fly handling
+    if fly then
+        -- horizontal movement with WalkSpeed
+        local moveDir = hum.MoveDirection
+        local speed = hum.WalkSpeed or 16
+        local horizontalDelta = moveDir * speed * dt
+
+        -- Y target is altitude
+        local targetY = altitude or root.Position.Y
+
+        -- new desired position
+        local desiredPos = root.Position + horizontalDelta
+        desiredPos = Vector3.new(desiredPos.X, targetY, desiredPos.Z)
+
+        -- simple smoothing
+        local newPos = root.Position:Lerp(desiredPos, math.clamp(smoothLerp * 60 * dt, 0, 1))
+
+        -- ensure above ground: raycast down from newPos; if ground detected above desiredY (i.e., inside ground), push up
+        local groundY, groundPart = getGroundY(newPos + Vector3.new(0, 2, 0))
+        if groundY then
+            local minY = groundY + 1.5 -- keep slight offset above ground
+            if newPos.Y < minY then
+                newPos = Vector3.new(newPos.X, minY, newPos.Z)
+                altitude = newPos.Y
+            end
+        end
+
+        -- apply cframe facing same look vector
+        local look = Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.LookVector or Vector3.new(0,0,-1)
+        local cframe = CFrame.new(newPos, newPos + look)
+        pcall(function() root.CFrame = cframe end)
+    else
+        -- not flying
+        -- If god is on and we made character non-collidable earlier, ensure player stays on ground
+        if god then
+            -- keep above ground
+            local groundY, groundPart = getGroundY(root.Position + Vector3.new(0, 2, 0))
+            if groundY then
+                local desiredY = groundY + 1.6
+                -- small lerp to avoid snapping
+                if math.abs(root.Position.Y - desiredY) > 0.1 then
+                    local np = root.Position:Lerp(Vector3.new(root.Position.X, desiredY, root.Position.Z), 0.6)
+                    pcall(function() root.CFrame = CFrame.new(np, np + Workspace.CurrentCamera.CFrame.LookVector) end)
+                end
+            end
+        end
+
+        -- maintain noclip if toggled
+        if noclip then
+            applyNoclip(true)
+        end
+    end
+end)
+
+-- ---------- Button callbacks ----------
+godBtn.MouseButton1Click:Connect(function()
+    if not isOwner then
+        warn("Chỉ chủ game có thể dùng tính năng này.")
+        return
+    end
+    god = not god
+    if god then
+        enableGodmode()
+        godBtn.Text = "Godmode: ON"
+        godBtn.BackgroundColor3 = Color3.fromRGB(30,120,30)
+    else
+        disableGodmode()
+        godBtn.Text = "Godmode: OFF"
+        godBtn.BackgroundColor3 = Color3.fromRGB(36,36,36)
+    end
+    sound:Play()
+end)
+
+noclipBtn.MouseButton1Click:Connect(function()
+    if not isOwner then
+        warn("Chỉ chủ game có thể dùng tính năng này.")
+        return
+    end
+    noclip = not noclip
+    applyNoclip(noclip)
+    noclipBtn.Text = "Noclip: " .. (noclip and "ON" or "OFF")
+    noclipBtn.BackgroundColor3 = noclip and Color3.fromRGB(30,120,30) or Color3.fromRGB(36,36,36)
+    sound:Play()
+end)
+
+flyBtn.MouseButton1Click:Connect(function()
+    if not isOwner then
+        warn("Chỉ chủ game có thể dùng tính năng này.")
+        return
+    end
+    fly = not fly
+    if fly then
+        startFly()
+        flyBtn.Text = "Fly: ON"
+        flyBtn.BackgroundColor3 = Color3.fromRGB(30,120,30)
+    else
+        stopFly()
+        flyBtn.Text = "Fly: OFF"
+        flyBtn.BackgroundColor3 = Color3.fromRGB(36,36,36)
+    end
+    sound:Play()
+end)
+
+-- Up/down altitude buttons
+upBtn.MouseButton1Click:Connect(function()
+    if not isOwner then return end
+    if altitude == nil then
+        local root = getCharacter():FindFirstChild("HumanoidRootPart")
+        if root then altitude = root.Position.Y end
+    end
+    altitude = (altitude or 0) + altitudeStep
+    -- limit max altitude to avoid insane values
+    altitude = math.clamp(altitude, -500, 500)
+    sound:Play()
+end)
+
+downBtn.MouseButton1Click:Connect(function()
+    if not isOwner then return end
+    if altitude == nil then
+        local root = getCharacter():FindFirstChild("HumanoidRootPart")
+        if root then altitude = root.Position.Y end
+    end
+    altitude = (altitude or 0) - altitudeStep
+    -- ensure not below ground
+    local root = getCharacter():FindFirstChild("HumanoidRootPart")
+    if root then
+        local groundY, _ = getGroundY(root.Position + Vector3.new(0,2,0))
+        if groundY then
+            altitude = math.max(altitude, groundY + 1.6)
+        end
+    end
+    sound:Play()
+end)
+
+-- Ensure UI shows owner warning if not owner
+if not isOwner then
+    -- small overlay label
+    local warnLabel = Instance.new("TextLabel", win)
+    warnLabel.Size = UDim2.new(1, -24, 0, 22)
+    warnLabel.Position = UDim2.new(0, 12, 0, 164)
+    warnLabel.BackgroundTransparency = 1
+    warnLabel.Font = Enum.Font.Code
+    warnLabel.TextSize = 12
+    warnLabel.TextColor3 = Color3.fromRGB(255,150,150)
+    warnLabel.Text = "Demo mode: only visible. Owner controls required to enable features."
+end
+
+-- Reapply parameters when character respawns
+LocalPlayer.CharacterAdded:Connect(function(char)
+    -- restore states after spawn
+    task.wait(0.8)
+    if god then enableGodmode() end
+    if noclip then applyNoclip(true) end
+    if fly then startFly() end
+end)
+
+-- End of Script
